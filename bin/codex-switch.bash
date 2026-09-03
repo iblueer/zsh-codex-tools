@@ -121,6 +121,7 @@ _cx_open_path() {
 
 _cx_unset_matching() {
   local prefix="$1"
+  local name
   while IFS= read -r name; do
     unset "$name"
   done < <(compgen -v | grep -E "^${prefix}")

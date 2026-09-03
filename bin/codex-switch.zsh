@@ -177,6 +177,8 @@ _cx_open_path() {
   if command -v open >/dev/null 2>&1; then open "$file_path" && return 0; fi
   if command -v xdg-open >/dev/null 2>&1; then xdg-open "$file_path" && return 0; fi
   _cx_warn "请手动打开：$file_path"
+  return 0
+}
 
 _cx_purge_api_env_except_claude() {
   # 只清理 Codex 相关的变量，保留 ANTHROPIC_* 变量不动
