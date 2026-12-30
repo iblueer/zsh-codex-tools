@@ -182,44 +182,17 @@ _cx_open_path() {
 
 _cx_purge_api_env_except_claude() {
   # 只清理 Codex 相关的变量，保留 ANTHROPIC_* 变量不动
-  local -a names=(
-    CODEX_MODEL CODEX_MODEL_PROVIDER CODEX_PREFERRED_AUTH_METHOD CODEX_PROVIDER_SECTION
-    CODEX_PROVIDER_NAME CODEX_PROVIDER_BASE_URL CODEX_PROVIDER_WIRE_API CODEX_PROVIDER_HEADERS_JSON
-    CODEX_CONFIG_TOML CODEX_AUTH_JSON CODEX_AUTH_FIELDS CODEX_AUTH_PREFIXES CODEX_AUTH_SUPPRESS
-    CODEX_ACTIVE_PROFILE CODEX_ENV_NOTE CODEX_ENV_DESCRIPTION
-    OPENAI_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID OPENAI_API_TYPE
-    ANYROUTER_API_KEY ANYROUTER_TOKEN
-    AZURE_OPENAI_KEY AZURE_OPENAI_ENDPOINT AZURE_OPENAI_DEPLOYMENT
-    DEEPINFRA_API_KEY
-    FIREWORKS_API_KEY
-    GOOGLE_API_KEY GOOGLE_APPLICATION_CREDENTIALS
-    GROQ_API_KEY
-    MISTRAL_API_KEY
-    MOONSHOT_API_KEY
-    NOVITA_API_KEY
-    OPENROUTER_API_KEY
-    REPLICATE_API_TOKEN
-    TOGETHER_API_KEY
-    ZHIPUAI_API_KEY ZHIPU_API_KEY
-  )
-  for n in "$names[@]"; do
-    unset "$n"
-  done
-  # 注意：不再清理 ANTHROPIC_* 变量，避免与 claude-tools 冲突
-  unset -m 'MISTRAL_*' 2>/dev/null || true
-  unset -m 'GOOGLE_*' 2>/dev/null || true
-  unset -m 'GROQ_*' 2>/dev/null || true
-  unset -m 'FIREWORKS_*' 2>/dev/null || true
+  _cx_purge_api_env
 }
 
 _cx_purge_api_env() {
   local -a names=(
     CODEX_MODEL CODEX_MODEL_PROVIDER CODEX_PREFERRED_AUTH_METHOD CODEX_PROVIDER_SECTION
     CODEX_PROVIDER_NAME CODEX_PROVIDER_BASE_URL CODEX_PROVIDER_WIRE_API CODEX_PROVIDER_HEADERS_JSON
+    CODEX_PROVIDER_ENV_KEY CODEX_PROVIDER_REQUIRES_OPENAI_AUTH
     CODEX_CONFIG_TOML CODEX_AUTH_JSON CODEX_AUTH_FIELDS CODEX_AUTH_PREFIXES CODEX_AUTH_SUPPRESS
     CODEX_ACTIVE_PROFILE CODEX_ENV_NOTE CODEX_ENV_DESCRIPTION
     OPENAI_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID OPENAI_API_TYPE
-    ANYROUTER_API_KEY ANYROUTER_TOKEN
     AZURE_OPENAI_KEY AZURE_OPENAI_ENDPOINT AZURE_OPENAI_DEPLOYMENT
     DEEPINFRA_API_KEY
     FIREWORKS_API_KEY
@@ -303,7 +276,6 @@ _cx_collect_auth_fields() {
   else
     fields=(
       OPENAI_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID
-      ANYROUTER_API_KEY ANYROUTER_TOKEN
       AZURE_OPENAI_KEY AZURE_OPENAI_ENDPOINT AZURE_OPENAI_DEPLOYMENT
       DEEPINFRA_API_KEY FIREWORKS_API_KEY GOOGLE_API_KEY GROQ_API_KEY
       MISTRAL_API_KEY MOONSHOT_API_KEY NOVITA_API_KEY OPENROUTER_API_KEY
@@ -350,26 +322,43 @@ PY
 
 _cx_build_config_content() {
   if [[ -n "${CODEX_CONFIG_TOML:-}" ]]; then
-    print -r -- "$CODEX_CONFIG_TOML"
+    python3 -c 'import sys; s = sys.argv[1]; s = s.replace("\\n", "\n") if "\n" not in s and "\\n" in s else s; sys.stdout.write(s if s.endswith("\n") else s + "\n")' "$CODEX_CONFIG_TOML"
     return 0
   fi
-  local model="${CODEX_MODEL:-gpt-5-codex}"
-  local provider="${CODEX_MODEL_PROVIDER:-anyrouter}"
-  local preferred="${CODEX_PREFERRED_AUTH_METHOD:-apikey}"
+  local model="${CODEX_MODEL:-}"
+  local provider="${CODEX_MODEL_PROVIDER:-custom}"
+  local preferred="${CODEX_PREFERRED_AUTH_METHOD:-}"
   local provider_name="${CODEX_PROVIDER_NAME:-$provider}"
   local provider_section="${CODEX_PROVIDER_SECTION:-}"
-  local base_url="${CODEX_PROVIDER_BASE_URL:-https://anyrouter.top/v1}"
+  local base_url="${CODEX_PROVIDER_BASE_URL:-https://api.example.com/v1}"
   local wire_api="${CODEX_PROVIDER_WIRE_API:-responses}"
+  local env_key="${CODEX_PROVIDER_ENV_KEY:-}"
+  local requires_openai_auth="${CODEX_PROVIDER_REQUIRES_OPENAI_AUTH:-}"
+
+  if [[ -z "$preferred" && -z "$env_key" ]]; then
+    preferred="apikey"
+  fi
 
   if [[ -z "$provider_section" ]]; then
     provider_section=$'name = "'"$provider_name"$'"\n'
     provider_section+=$'base_url = "'"$base_url"$'"\n'
     provider_section+=$'wire_api = "'"$wire_api"$'"'
+    if [[ -n "$env_key" ]]; then
+      provider_section+=$'\nenv_key = "'"$env_key"$'"'
+    elif [[ -n "$requires_openai_auth" ]]; then
+      provider_section+=$'\nrequires_openai_auth = '"$requires_openai_auth"
+    elif [[ "$preferred" == "apikey" ]]; then
+      provider_section+=$'\nrequires_openai_auth = true'
+    fi
   fi
 
-  printf 'model = "%s"\n' "$model"
+  if [[ -n "$model" ]]; then
+    printf 'model = "%s"\n' "$model"
+  fi
   printf 'model_provider = "%s"\n' "$provider"
-  printf 'preferred_auth_method = "%s"\n' "$preferred"
+  if [[ -n "$preferred" ]]; then
+    printf 'preferred_auth_method = "%s"\n' "$preferred"
+  fi
   printf '\n[model_providers.%s]\n' "$provider"
   print -r -- "$provider_section"
 }
@@ -402,9 +391,12 @@ _cx_cmd_show() {
   print -r -- "当前生效变量："
   printf '  %-28s = %s\n' CODEX_MODEL "${CODEX_MODEL:-<未设置>}"
   printf '  %-28s = %s\n' CODEX_MODEL_PROVIDER "${CODEX_MODEL_PROVIDER:-<未设置>}"
+  printf '  %-28s = %s\n' CODEX_PROVIDER_BASE_URL "${CODEX_PROVIDER_BASE_URL:-<未设置>}"
   printf '  %-28s = %s\n' CODEX_PREFERRED_AUTH_METHOD "${CODEX_PREFERRED_AUTH_METHOD:-<未设置>}"
+  if [[ -n "${CODEX_PROVIDER_ENV_KEY:-}" ]]; then
+    printf '  %-28s = %s\n' CODEX_PROVIDER_ENV_KEY "$CODEX_PROVIDER_ENV_KEY"
+  fi
   printf '  %-28s = %s\n' OPENAI_API_KEY "${OPENAI_API_KEY:+<已设置>}"
-  printf '  %-28s = %s\n' ANYROUTER_API_KEY "${ANYROUTER_API_KEY:+<已设置>}"
 }
 
 _cx_cmd_list() {
@@ -428,29 +420,31 @@ _cx_cmd_list() {
   if [[ "$saved" == chatgpt ]]; then
     print -r -- "  * chatgpt  (默认, 浏览器模式)"
   else
-    print -r -- "    chatgpt  (浏览器模式，可通过 codex-use chatgpt 切换)"
+    print -r -- "    chatgpt  (浏览器模式，可通过 codex-switch chatgpt 切换)"
   fi
 }
 
 _cx_template() {
   cat <<'T'
 # Codex CLI 环境模板：请按需修改
-export CODEX_MODEL="gpt-5-codex"
-export CODEX_MODEL_PROVIDER="anyrouter"
+export CODEX_MODEL="gpt-6.2-sol"
+export CODEX_MODEL_PROVIDER="custom"
 export CODEX_PREFERRED_AUTH_METHOD="apikey"
-export CODEX_PROVIDER_NAME="Any Router"
-export CODEX_PROVIDER_BASE_URL="https://anyrouter.top/v1"
+export CODEX_PROVIDER_NAME="Custom Provider"
+export CODEX_PROVIDER_BASE_URL="https://api.example.com/v1"
 export CODEX_PROVIDER_WIRE_API="responses"
 
-# 常见 API 凭据（按需填写）
+# API 凭据（默认写入 auth.json 并启用 requires_openai_auth = true）
 export OPENAI_API_KEY=""
-export ANYROUTER_API_KEY=""
+
+# 可选：改用环境变量读取凭据（设置后将写入 env_key 而非 requires_openai_auth = true）
+# export CODEX_PROVIDER_ENV_KEY="OPENAI_API_KEY"
 
 # 可选：指定写入 auth.json 的字段（空格分隔）
-# export CODEX_AUTH_FIELDS="OPENAI_API_KEY ANYROUTER_API_KEY"
+# export CODEX_AUTH_FIELDS="OPENAI_API_KEY"
 
-# 可选：完全自定义 config.toml 内容
-# export CODEX_CONFIG_TOML='model = "gpt-5-codex"\nmodel_provider = "anyrouter"\npreferred_auth_method = "apikey"\n[model_providers.anyrouter]\nname = "Any Router"\nbase_url = "https://anyrouter.top/v1"\nwire_api = "responses"'
+# 可选：完全自定义 config.toml 内容（支持 \n 或多行字符串）
+# export CODEX_CONFIG_TOML=$'model = "gpt-6.2-sol"\nmodel_provider = "custom"\npreferred_auth_method = "apikey"\n\n[model_providers.custom]\nname = "Custom Provider"\nbase_url = "https://api.example.com/v1"\nwire_api = "responses"\nrequires_openai_auth = true'
 T
 }
 
@@ -603,9 +597,9 @@ codex-switch() {
     chatgpt)             _cx_switch_chatgpt ;;
     new)                 _cx_cmd_new "$@" ;;
     edit)                _cx_cmd_edit "$@" ;;
-    del)                 _cx_cmd_del "$@" ;;
-    show)                _cx_cmd_show ;;
-    open)                _cx_open_path "$CODEX_USE_ENV_DIR" ;;
+    del|delete|rm)       _cx_cmd_del "$@" ;;
+    show|current)        _cx_cmd_show ;;
+    open|dir)            _cx_open_path "$CODEX_USE_ENV_DIR" ;;
     *)                   _cx_err "未知命令：$cmd"; _cx_info "请使用 'codex-switch use <name>' 切换环境，或运行 'codex-switch help' 查看帮助"; return 2 ;;
   esac
 }

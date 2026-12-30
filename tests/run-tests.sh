@@ -7,6 +7,7 @@ for sh in zsh bash; do
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   export CODEX_HOME="$tmp/.codex"
+  export CODEX_USE_EDITOR_CMD="true"
   mkdir -p "$CODEX_HOME/envs"
   if [ "$sh" = zsh ]; then
     export ZDOTDIR="$tmp"
@@ -37,20 +38,22 @@ for sh in zsh bash; do
   test ! -f "$CODEX_HOME/envs/chatgpt-dev.env" || { echo "FAIL: chatgpt-dev.env should not exist"; exit 1; }
 
   echo "== switch foo =="
-  cat >>"$CODEX_HOME/envs/foo.env" <<'ENV'
+  cat >"$CODEX_HOME/envs/foo.env" <<'ENV'
 export CODEX_MODEL="demo-model"
 export CODEX_MODEL_PROVIDER="acme"
 export CODEX_PREFERRED_AUTH_METHOD="apikey"
 export CODEX_PROVIDER_NAME="Acme"
 export CODEX_PROVIDER_BASE_URL="https://api.acme.test/v1"
-export CODEX_PROVIDER_WIRE_API="rpc"
+export CODEX_PROVIDER_WIRE_API="responses"
 export OPENAI_API_KEY="demo-key"
 ENV
-  _run 'codex-switch use foo ; test "$CODEX_MODEL" = "demo-model"'
+  _run 'export ANTHROPIC_API_KEY="keep-claude"; codex-switch use foo ; test "$CODEX_MODEL" = "demo-model"; test "$ANTHROPIC_API_KEY" = "keep-claude"'
   test "$(cat "$CODEX_HOME/last_choice")" = foo || { echo "FAIL: last choice should be foo"; exit 1; }
   grep -q 'model = "demo-model"' "$CODEX_HOME/config.toml" || { echo "FAIL: config not written"; exit 1; }
   grep -q 'model_provider = "acme"' "$CODEX_HOME/config.toml" || { echo "FAIL: provider not written"; exit 1; }
   grep -q 'base_url = "https://api.acme.test/v1"' "$CODEX_HOME/config.toml" || { echo "FAIL: base_url missing"; exit 1; }
+  grep -q 'requires_openai_auth = true' "$CODEX_HOME/config.toml" || { echo "FAIL: requires_openai_auth missing"; exit 1; }
+  _run 'codex-switch current' >/dev/null
   python3 - <<'PY'
 import json, os
 path = os.environ['CODEX_HOME'] + '/auth.json'
@@ -59,6 +62,31 @@ with open(path, 'r', encoding='utf-8') as fh:
 if data.get('OPENAI_API_KEY') != 'demo-key':
     raise SystemExit('FAIL: auth.json not updated')
 PY
+
+  echo "== switch env_key mode =="
+  cat >"$CODEX_HOME/envs/envkey.env" <<'ENV'
+export CODEX_MODEL="demo-model"
+export CODEX_MODEL_PROVIDER="acme"
+export CODEX_PROVIDER_NAME="Acme"
+export CODEX_PROVIDER_BASE_URL="https://api.acme.test/v1"
+export CODEX_PROVIDER_WIRE_API="responses"
+export CODEX_PROVIDER_ENV_KEY="OPENAI_API_KEY"
+export OPENAI_API_KEY="demo-key"
+ENV
+  _run 'codex-switch use envkey'
+  grep -q 'env_key = "OPENAI_API_KEY"' "$CODEX_HOME/config.toml" || { echo "FAIL: env_key missing"; exit 1; }
+  if grep -q 'requires_openai_auth' "$CODEX_HOME/config.toml"; then
+    echo "FAIL: should not mix env_key and requires_openai_auth"; exit 1
+  fi
+
+  echo "== switch custom CODEX_CONFIG_TOML with literal \\n =="
+  cat >"$CODEX_HOME/envs/customtoml.env" <<'ENV'
+export OPENAI_API_KEY="demo-key"
+export CODEX_CONFIG_TOML='model = "demo-custom"\nmodel_provider = "acme"\n[model_providers.acme]\nname = "Acme"\nbase_url = "https://api.acme.test/v1"\nwire_api = "responses"\nrequires_openai_auth = true'
+ENV
+  _run 'codex-switch use customtoml'
+  grep -q '^model = "demo-custom"$' "$CODEX_HOME/config.toml" || { echo "FAIL: CODEX_CONFIG_TOML newline expansion failed"; exit 1; }
+  grep -q '^requires_openai_auth = true$' "$CODEX_HOME/config.toml" || { echo "FAIL: CODEX_CONFIG_TOML auth missing"; exit 1; }
 
   echo "== switch chatgpt =="
   _run 'codex-switch chatgpt'
