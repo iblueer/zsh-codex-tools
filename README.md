@@ -11,10 +11,9 @@
 - **环境管理**
   - `codex-switch list`：列出所有环境（含保留的 `chatgpt` 模式）
   - `codex-switch use <name>`：切换环境（无需 `.env` 后缀）
-  - `codex-switch <name>`：切换环境（兼容旧用法）
   - `codex-switch new|edit|del <name>`：增删改环境文件
   - `codex-switch show`：查看记忆中的默认环境与当前生效的变量
-- **配置输出**：自动写入 `~/.codex/config.toml` 与 `~/.codex/auth.json`，支持不同供应商、可自定义字段
+- **配置输出**：自动写入 `~/.codex/config.toml` 与 `~/.codex/auth.json`，支持不同供应商、自动写入 `requires_openai_auth = true` 或自定义 `env_key`
 - **ChatGPT 支持**：通过 `codex-switch chatgpt` 切换到浏览器登录模式，并保留用户之前的授权记录
 - **自动记忆**：记住最后一次使用的环境或 `chatgpt`，终端启动时自动生效
 - **补全支持**：提供 Zsh 补全脚本；Bash 版本兼容 Git Bash / WSL / Linux / macOS
@@ -72,8 +71,6 @@ codex-switch new foo
 
 # 切换到 foo 环境（自动写入 config.toml / auth.json）
 codex-switch use foo
-# 或使用兼容语法
-codex-switch foo
 
 # 切换到 ChatGPT 浏览器模式
 codex-switch chatgpt
@@ -93,22 +90,24 @@ codex-switch del foo
 内容示例：
 
 ```sh
-export CODEX_MODEL="gpt-5-codex"
-export CODEX_MODEL_PROVIDER="anyrouter"
+export CODEX_MODEL="gpt-6.2-sol"
+export CODEX_MODEL_PROVIDER="custom"
 export CODEX_PREFERRED_AUTH_METHOD="apikey"
-export CODEX_PROVIDER_NAME="Any Router"
-export CODEX_PROVIDER_BASE_URL="https://anyrouter.top/v1"
+export CODEX_PROVIDER_NAME="Custom Provider"
+export CODEX_PROVIDER_BASE_URL="https://api.example.com/v1"
 export CODEX_PROVIDER_WIRE_API="responses"
 
-# 常见凭据
+# API 凭据（默认写入 auth.json 并启用 requires_openai_auth = true）
 export OPENAI_API_KEY="your-key"
-export ANYROUTER_API_KEY="your-anyrouter-key"
+
+# 可选：改用环境变量读取凭据（设置后将写入 env_key 而非 requires_openai_auth = true）
+# export CODEX_PROVIDER_ENV_KEY="OPENAI_API_KEY"
 
 # 可选：显式指定写入 auth.json 的变量（空格分隔）
-export CODEX_AUTH_FIELDS="OPENAI_API_KEY ANYROUTER_API_KEY"
+# export CODEX_AUTH_FIELDS="OPENAI_API_KEY"
 
-# 可选：完全自定义 config.toml 内容
-# export CODEX_CONFIG_TOML='model = "gpt-5-codex"\nmodel_provider = "anyrouter"\npreferred_auth_method = "apikey"\n[model_providers.anyrouter]\nname = "Any Router"\nbase_url = "https://anyrouter.top/v1"\nwire_api = "responses"'
+# 可选：完全自定义 config.toml 内容（支持 \n 或多行字符串）
+# export CODEX_CONFIG_TOML=$'model = "gpt-6.2-sol"\nmodel_provider = "custom"\npreferred_auth_method = "apikey"\n\n[model_providers.custom]\nname = "Custom Provider"\nbase_url = "https://api.example.com/v1"\nwire_api = "responses"\nrequires_openai_auth = true'
 ```
 
 > 提示：为了保留 `codex-switch chatgpt` 的专属指令，环境名称中禁止出现 `chatgpt`（不区分大小写）。

@@ -72,17 +72,15 @@ if [ ! -f "$DEFAULT_ENV" ]; then
   echo "[Step 2] 写入默认环境文件：$DEFAULT_ENV"
   cat >"$DEFAULT_ENV" <<'E'
 # Codex CLI 环境模板：请按需修改
-export CODEX_MODEL="gpt-5-codex"
-export CODEX_MODEL_PROVIDER="anyrouter"
+export CODEX_MODEL="gpt-6.2-sol"
+export CODEX_MODEL_PROVIDER="custom"
 export CODEX_PREFERRED_AUTH_METHOD="apikey"
-export CODEX_PROVIDER_NAME="Any Router"
-export CODEX_PROVIDER_BASE_URL="https://anyrouter.top/v1"
+export CODEX_PROVIDER_NAME="Custom Provider"
+export CODEX_PROVIDER_BASE_URL="https://api.example.com/v1"
 export CODEX_PROVIDER_WIRE_API="responses"
 
-# 常见 API 凭据（按需填写）
+# API 凭据（按需填写）
 # export OPENAI_API_KEY=""
-# export ANYROUTER_API_KEY=""
-# export ANTHROPIC_AUTH_TOKEN=""
 E
   chmod 600 "$DEFAULT_ENV" 2>/dev/null || true
 fi
@@ -90,14 +88,15 @@ fi
 if [ ! -f "$CONFIG_FILE" ]; then
   echo "[Step 2] 写入示例 config：$CONFIG_FILE"
   cat >"$CONFIG_FILE" <<'C'
-model = "gpt-5-codex"
-model_provider = "anyrouter"
+model = "gpt-6.2-sol"
+model_provider = "custom"
 preferred_auth_method = "apikey"
 
-[model_providers.anyrouter]
-name = "Any Router"
-base_url = "https://anyrouter.top/v1"
+[model_providers.custom]
+name = "Custom Provider"
+base_url = "https://api.example.com/v1"
 wire_api = "responses"
+requires_openai_auth = true
 C
 fi
 
