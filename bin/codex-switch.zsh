@@ -382,6 +382,201 @@ _cx_cmd_show() {
   else
     _cx_info "暂无记忆的默认环境"
   fi
+  if command -v python3 >/dev/null 2>&1; then
+    CODEX_MODEL="${CODEX_MODEL:-}" \
+    CODEX_MODEL_PROVIDER="${CODEX_MODEL_PROVIDER:-}" \
+    CODEX_PROVIDER_BASE_URL="${CODEX_PROVIDER_BASE_URL:-}" \
+    CODEX_PREFERRED_AUTH_METHOD="${CODEX_PREFERRED_AUTH_METHOD:-}" \
+    CODEX_PROVIDER_ENV_KEY="${CODEX_PROVIDER_ENV_KEY:-}" \
+    CODEX_CONFIG_TOML="${CODEX_CONFIG_TOML:-}" \
+    CODEX_ACTIVE_PROFILE="${CODEX_ACTIVE_PROFILE:-}" \
+    OPENAI_API_KEY="${OPENAI_API_KEY:-}" \
+    python3 - "$CODEX_USE_CONFIG" "$CODEX_USE_AUTH" "$CODEX_USE_LAST" <<'PY'
+import json, os, re, sys
+
+config_path, auth_path, last_path = sys.argv[1:4]
+
+def parse_toml_fallback(text):
+    data = {}
+    current = data
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        in_sq = False
+        in_dq = False
+        escaped = False
+        clean_chars = []
+        for ch in line:
+            if escaped:
+                clean_chars.append(ch)
+                escaped = False
+                continue
+            if ch == "\\" and in_dq:
+                clean_chars.append(ch)
+                escaped = True
+                continue
+            if ch == "'" and not in_dq:
+                in_sq = not in_sq
+            elif ch == '"' and not in_sq:
+                in_dq = not in_dq
+            elif ch == "#" and not in_sq and not in_dq:
+                break
+            clean_chars.append(ch)
+        line = "".join(clean_chars).strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]") and not line.startswith("[["):
+            section = line[1:-1].strip()
+            parts = [
+                p.strip().strip('"').strip("'")
+                for p in re.split(r'\.(?=(?:[^"\']*["\'][^"\']*["\'])*[^"\']*$)', section)
+            ]
+            current = data
+            for p in parts:
+                if not p:
+                    continue
+                if p not in current or not isinstance(current[p], dict):
+                    current[p] = {}
+                current = current[p]
+            continue
+        if "=" in line:
+            k, v = line.split("=", 1)
+            k = k.strip().strip('"').strip("'")
+            v = v.strip()
+            if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                v = v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+            elif len(v) >= 2 and v[0] == "'" and v[-1] == "'":
+                v = v[1:-1]
+            elif v == "true":
+                v = True
+            elif v == "false":
+                v = False
+            current[k] = v
+    return data
+
+def parse_toml(text):
+    try:
+        import tomllib
+        return tomllib.loads(text)
+    except Exception:
+        return parse_toml_fallback(text)
+
+config_toml_env = os.environ.get("CODEX_CONFIG_TOML", "")
+toml_data = {}
+if config_toml_env:
+    s = (
+        config_toml_env.replace("\\n", "\n")
+        if ("\n" not in config_toml_env and "\\n" in config_toml_env)
+        else config_toml_env
+    )
+    toml_data = parse_toml(s)
+elif config_path and os.path.isfile(config_path):
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            toml_data = parse_toml(fh.read())
+    except Exception:
+        toml_data = {}
+
+last_choice = ""
+if last_path and os.path.isfile(last_path):
+    try:
+        with open(last_path, "r", encoding="utf-8") as fh:
+            last_choice = fh.read().strip()
+    except Exception:
+        last_choice = ""
+
+active_profile = os.environ.get("CODEX_ACTIVE_PROFILE", "")
+providers = (
+    toml_data.get("model_providers")
+    if isinstance(toml_data.get("model_providers"), dict)
+    else {}
+)
+
+def first_nonempty(*vals):
+    for v in vals:
+        if isinstance(v, str) and v != "":
+            return v
+    return ""
+
+provider = first_nonempty(
+    os.environ.get("CODEX_MODEL_PROVIDER", ""),
+    toml_data.get("model_provider", ""),
+)
+provider_cfg = (
+    providers.get(provider)
+    if (provider and isinstance(providers.get(provider), dict))
+    else None
+)
+if provider_cfg is None and len(providers) == 1:
+    only_name, only_cfg = next(iter(providers.items()))
+    if isinstance(only_cfg, dict):
+        if not provider:
+            provider = only_name
+        provider_cfg = only_cfg
+if provider_cfg is None:
+    provider_cfg = {}
+
+is_chatgpt = (
+    active_profile == "chatgpt"
+    or (
+        not active_profile
+        and not config_toml_env
+        and not os.environ.get("CODEX_MODEL_PROVIDER")
+        and (
+            provider == "chatgpt"
+            or provider_cfg.get("auth_via_browser") is True
+            or (last_choice == "chatgpt" and not toml_data)
+        )
+    )
+)
+
+if is_chatgpt:
+    print("当前运行在 chatgpt 浏览器模式")
+    print(f"  {'preferred_auth_method':<28} = chatgpt (browser)")
+    print(f"  {'model':<28} = <由 Codex 自动管理>")
+    sys.exit(0)
+
+model = first_nonempty(os.environ.get("CODEX_MODEL", ""), toml_data.get("model", ""))
+base_url = first_nonempty(
+    os.environ.get("CODEX_PROVIDER_BASE_URL", ""),
+    provider_cfg.get("base_url", ""),
+)
+preferred = first_nonempty(
+    os.environ.get("CODEX_PREFERRED_AUTH_METHOD", ""),
+    toml_data.get("preferred_auth_method", ""),
+)
+env_key = first_nonempty(
+    os.environ.get("CODEX_PROVIDER_ENV_KEY", ""),
+    provider_cfg.get("env_key", ""),
+)
+
+api_key_status = "<未设置>"
+if os.environ.get("OPENAI_API_KEY"):
+    api_key_status = "<已设置>"
+elif auth_path and os.path.isfile(auth_path):
+    try:
+        with open(auth_path, "r", encoding="utf-8") as fh:
+            auth_data = json.load(fh)
+        if isinstance(auth_data, dict) and auth_data.get("OPENAI_API_KEY"):
+            api_key_status = "<已设置 (auth.json)>"
+    except Exception:
+        pass
+
+print("当前生效变量：")
+print(f"  {'CODEX_MODEL':<28} = {model or '<未设置>'}")
+print(f"  {'CODEX_MODEL_PROVIDER':<28} = {provider or '<未设置>'}")
+print(f"  {'CODEX_PROVIDER_BASE_URL':<28} = {base_url or '<未设置>'}")
+print(f"  {'CODEX_PREFERRED_AUTH_METHOD':<28} = {preferred or '<未设置>'}")
+if env_key:
+    print(f"  {'CODEX_PROVIDER_ENV_KEY':<28} = {env_key}")
+    if env_key != "OPENAI_API_KEY":
+        env_key_status = "<已设置>" if os.environ.get(env_key) else "<未设置>"
+        print(f"  {env_key:<28} = {env_key_status}")
+print(f"  {'OPENAI_API_KEY':<28} = {api_key_status}")
+PY
+    return 0
+  fi
   if [[ "${CODEX_ACTIVE_PROFILE:-}" == chatgpt ]]; then
     print -r -- "当前运行在 chatgpt 浏览器模式"
     printf '  %-28s = %s\n' preferred_auth_method "chatgpt (browser)"

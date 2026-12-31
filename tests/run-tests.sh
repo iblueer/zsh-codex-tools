@@ -82,16 +82,31 @@ ENV
   echo "== switch custom CODEX_CONFIG_TOML with literal \\n =="
   cat >"$CODEX_HOME/envs/customtoml.env" <<'ENV'
 export OPENAI_API_KEY="demo-key"
-export CODEX_CONFIG_TOML='model = "demo-custom"\nmodel_provider = "acme"\n[model_providers.acme]\nname = "Acme"\nbase_url = "https://api.acme.test/v1"\nwire_api = "responses"\nrequires_openai_auth = true'
+export CODEX_CONFIG_TOML='model = "demo-custom"\nmodel_provider = "acme"\npreferred_auth_method = "apikey"\n[model_providers.acme]\nname = "Acme"\nbase_url = "https://api.acme.test/v1"\nwire_api = "responses"\nrequires_openai_auth = true'
 ENV
-  _run 'codex-switch use customtoml'
+  show_out="$(_run 'codex-switch use customtoml')"
   grep -q '^model = "demo-custom"$' "$CODEX_HOME/config.toml" || { echo "FAIL: CODEX_CONFIG_TOML newline expansion failed"; exit 1; }
   grep -q '^requires_openai_auth = true$' "$CODEX_HOME/config.toml" || { echo "FAIL: CODEX_CONFIG_TOML auth missing"; exit 1; }
+  echo "$show_out" | grep -q 'CODEX_MODEL *= demo-custom' || { echo "FAIL: show missing model from CODEX_CONFIG_TOML"; exit 1; }
+  echo "$show_out" | grep -q 'CODEX_MODEL_PROVIDER *= acme' || { echo "FAIL: show missing provider from CODEX_CONFIG_TOML"; exit 1; }
+  echo "$show_out" | grep -q 'CODEX_PROVIDER_BASE_URL *= https://api.acme.test/v1' || { echo "FAIL: show missing base_url from CODEX_CONFIG_TOML"; exit 1; }
+  echo "$show_out" | grep -q 'CODEX_PREFERRED_AUTH_METHOD *= apikey' || { echo "FAIL: show missing preferred_auth_method from CODEX_CONFIG_TOML"; exit 1; }
+  echo "$show_out" | grep -q 'OPENAI_API_KEY *= <已设置>' || { echo "FAIL: show missing OPENAI_API_KEY status"; exit 1; }
+
+  echo "== show in fresh shell reads config.toml and auth.json =="
+  fresh_out="$(_run 'codex-switch show')"
+  echo "$fresh_out" | grep -q 'CODEX_MODEL *= demo-custom' || { echo "FAIL: fresh show missing model from config.toml"; exit 1; }
+  echo "$fresh_out" | grep -q 'CODEX_MODEL_PROVIDER *= acme' || { echo "FAIL: fresh show missing provider from config.toml"; exit 1; }
+  echo "$fresh_out" | grep -q 'CODEX_PROVIDER_BASE_URL *= https://api.acme.test/v1' || { echo "FAIL: fresh show missing base_url from config.toml"; exit 1; }
+  echo "$fresh_out" | grep -q 'CODEX_PREFERRED_AUTH_METHOD *= apikey' || { echo "FAIL: fresh show missing preferred_auth_method from config.toml"; exit 1; }
+  echo "$fresh_out" | grep -q 'OPENAI_API_KEY *= <已设置 (auth.json)>' || { echo "FAIL: fresh show missing auth.json status"; exit 1; }
 
   echo "== switch chatgpt =="
   _run 'codex-switch chatgpt'
   grep -q '^\[model_providers.chatgpt\]' "$CODEX_HOME/config.toml" || { echo "FAIL: chatgpt provider config missing"; exit 1; }
   grep -q 'auth_via_browser = true' "$CODEX_HOME/config.toml" || { echo "FAIL: chatgpt browser config missing"; exit 1; }
+  fresh_cgpt="$(_run 'codex-switch show')"
+  echo "$fresh_cgpt" | grep -q 'chatgpt (browser)' || { echo "FAIL: fresh show should detect chatgpt browser mode"; exit 1; }
   python3 - <<'PY'
 import json, os
 path = os.environ['CODEX_HOME'] + '/auth.json'
